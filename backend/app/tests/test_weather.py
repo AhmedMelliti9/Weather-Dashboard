@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
+import logging
 
 import pytest
 
@@ -9,6 +11,7 @@ from backend.app.clients.weather_client import (
     PermanentAPIError,
     TransientAPIError,
     WeatherClient,
+    _sanitize_url,
 )
 from backend.app.models.weather import WeatherUnavailableError
 from backend.app.services.weather_service import WeatherService
@@ -120,6 +123,74 @@ def test_weather_unavailable_raised_when_api_and_cache_fail(
 
     with pytest.raises(WeatherUnavailableError):
         service.get_weather("London")
+
+
+def test_structured_logging_records_attempts_and_outcome(
+    make_mock_client,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    client = make_mock_client(scenario="fail_n_500", fail_attempts=1)
+
+    client.geocode_city("London")
+
+    json_events = []
+    for record in caplog.records:
+        if record.message.startswith("{"):
+            assert record.levelname == "INFO"
+            json_events.append(json.loads(record.message))
+
+    api_calls = [e for e in json_events if e.get("event") == "external_api_call"]
+    assert len(api_calls) == 2
+    assert api_calls[0]["attempt"] == 1
+    assert api_calls[0]["status_code"] == 500
+    assert api_calls[0]["success"] is False
+    assert api_calls[0]["error"] == "transient_error"
+    assert isinstance(api_calls[0]["duration_ms"], int)
+    assert api_calls[1]["attempt"] == 2
+    assert api_calls[1]["status_code"] == 200
+    assert api_calls[1]["success"] is True
+
+    outcomes = [e for e in json_events if e.get("event") == "external_api_outcome"]
+    assert len(outcomes) == 1
+    assert outcomes[0]["attempts"] == 2
+    assert outcomes[0]["source"] == "api"
+    assert outcomes[0]["success"] is True
+
+
+def test_structured_logging_strips_secrets_from_url() -> None:
+    sanitized = _sanitize_url("https://api.example.com/weather?city=London&api_key=supersecret&token=abc")
+    assert "supersecret" not in sanitized
+    assert "abc" not in sanitized
+    assert "city=London" in sanitized
+
+
+def test_service_logs_cache_source_on_cache_hit(
+    make_mock_client,
+    sample_weather_data,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    fresh_entry = CacheEntry(
+        city_name="london",
+        latitude=51.5074,
+        longitude=-0.1278,
+        data=sample_weather_data,
+        fetched_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        age_seconds=10,
+    )
+    cache = InMemoryWeatherCache(fresh_entry=fresh_entry)
+    service = WeatherService(client=make_mock_client(), cache=cache)
+
+    service.get_weather("London")
+
+    outcomes = [
+        json.loads(r.message)
+        for r in caplog.records
+        if r.message.startswith("{") and json.loads(r.message).get("event") == "weather_lookup_outcome"
+    ]
+    assert len(outcomes) == 1
+    assert outcomes[0]["source"] == "cache"
 
 
 @pytest.mark.slow

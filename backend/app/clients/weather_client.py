@@ -83,6 +83,22 @@ def _log_api_attempt(
     logger.info(json.dumps(payload))
 
 
+def _log_api_outcome(url: str, attempts: int, success: bool) -> None:
+    """Emit an informational structured JSON log for the final API call outcome."""
+    logger.info(
+        json.dumps(
+            {
+                "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "event": "external_api_outcome",
+                "url": _sanitize_url(url),
+                "attempts": attempts,
+                "source": "api",
+                "success": success,
+            }
+        )
+    )
+
+
 class WeatherClient:
     """HTTP client for Open-Meteo APIs with timeout, retry, backoff, and defensive parsing."""
 
@@ -123,17 +139,7 @@ class WeatherClient:
                     if status_code == 200:
                         data = self._parse_json_response(response, logged_url, attempt, duration_ms)
                         _log_api_attempt(logged_url, attempt, status_code, duration_ms, success=True)
-                        logger.info(
-                            json.dumps(
-                                {
-                                    "event": "external_api_outcome",
-                                    "url": _sanitize_url(logged_url),
-                                    "attempts": attempt,
-                                    "source": "api",
-                                    "success": True,
-                                }
-                            )
-                        )
+                        _log_api_outcome(logged_url, attempts=attempt, success=True)
                         return data
 
                     if status_code == 429:
@@ -146,6 +152,7 @@ class WeatherClient:
                             error="rate_limited",
                         )
                         if attempt >= self.max_attempts:
+                            _log_api_outcome(logged_url, attempts=attempt, success=False)
                             raise TransientAPIError("Rate limit exceeded after max retries")
                         retry_after = _parse_retry_after(response.headers.get("Retry-After"))
                         self._sleep(retry_after)
@@ -160,6 +167,7 @@ class WeatherClient:
                             success=False,
                             error="permanent_error",
                         )
+                        _log_api_outcome(logged_url, attempts=attempt, success=False)
                         raise PermanentAPIError(
                             f"External API returned permanent status {status_code}",
                             status_code=status_code,
@@ -175,6 +183,7 @@ class WeatherClient:
                             error="transient_error",
                         )
                         if attempt >= self.max_attempts:
+                            _log_api_outcome(logged_url, attempts=attempt, success=False)
                             raise TransientAPIError("Max retries exceeded")
                         self._sleep(self._backoff_with_jitter(attempt))
                         continue
@@ -187,6 +196,7 @@ class WeatherClient:
                         success=False,
                         error="unexpected_status",
                     )
+                    _log_api_outcome(logged_url, attempts=attempt, success=False)
                     raise PermanentAPIError(
                         f"Unexpected HTTP status {status_code}",
                         status_code=status_code,
@@ -203,6 +213,7 @@ class WeatherClient:
                         error="transient_error",
                     )
                     if attempt >= self.max_attempts:
+                        _log_api_outcome(url, attempts=attempt, success=False)
                         raise TransientAPIError("Max retries exceeded") from exc
                     self._sleep(self._backoff_with_jitter(attempt))
                 except httpx.HTTPError as exc:
