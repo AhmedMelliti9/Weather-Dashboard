@@ -1,7 +1,11 @@
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.routes.weather import router as weather_router
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
 
 app = FastAPI(title="Weather Dashboard API")
 
