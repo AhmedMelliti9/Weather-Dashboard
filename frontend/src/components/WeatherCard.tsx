@@ -1,6 +1,7 @@
 import {
   describeWeatherCode,
   formatDataAge,
+  getWeatherIcon,
   type CurrentWeather,
   type WeatherSource,
 } from '../api/weather'
@@ -10,6 +11,10 @@ interface WeatherCardProps {
   current: CurrentWeather
   source: WeatherSource
   ageSeconds: number
+  onRefresh?: () => void
+  isRefreshing?: boolean
+  onClear?: () => void
+  subtitle?: string
 }
 
 const SOURCE_LABELS: Record<WeatherSource, { label: string; badgeClass: string }> = {
@@ -32,6 +37,10 @@ export function WeatherCard({
   current,
   source,
   ageSeconds,
+  onRefresh,
+  isRefreshing = false,
+  onClear,
+  subtitle,
 }: WeatherCardProps) {
   const sourceMeta = SOURCE_LABELS[source]
   const ageText = formatDataAge(ageSeconds)
@@ -56,15 +65,43 @@ export function WeatherCard({
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
+          {subtitle && (
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+              {subtitle}
+            </p>
+          )}
           <h2 className="text-2xl font-semibold text-slate-900">{city}</h2>
           <p className="mt-1 text-sm text-slate-500">{ageSentence}</p>
         </div>
 
-        <span
-          className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${sourceMeta.badgeClass}`}
-        >
-          {sourceMeta.label}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${sourceMeta.badgeClass}`}
+          >
+            {sourceMeta.label}
+          </span>
+
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={isRefreshing}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isRefreshing ? 'Refreshing...' : 'Refresh'}
+            </button>
+          )}
+
+          {onClear && (
+            <button
+              type="button"
+              onClick={onClear}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
+            >
+              Clear
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -81,8 +118,11 @@ export function WeatherCard({
           <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
             Conditions
           </p>
-          <p className="mt-1 text-lg font-semibold text-slate-900">
-            {describeWeatherCode(current.weather_code)}
+          <p className="mt-1 flex items-center gap-2 text-lg font-semibold text-slate-900">
+            <span aria-hidden="true" className="text-2xl">
+              {getWeatherIcon(current.weather_code)}
+            </span>
+            <span>{describeWeatherCode(current.weather_code)}</span>
           </p>
           <p className="text-xs text-slate-500">Code: {current.weather_code}</p>
         </div>
