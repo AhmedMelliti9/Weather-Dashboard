@@ -6,6 +6,8 @@ import logging
 
 import pytest
 
+from fastapi.testclient import TestClient
+
 from backend.app.cache.weather_cache import CacheEntry
 from backend.app.clients.weather_client import (
     PermanentAPIError,
@@ -13,7 +15,10 @@ from backend.app.clients.weather_client import (
     WeatherClient,
     _sanitize_url,
 )
+from backend.app.main import app
 from backend.app.models.weather import WeatherUnavailableError
+from backend.app.routes.rate_limiter import RateLimiter, default_rate_limiter
+from backend.app.routes.weather import get_weather_service
 from backend.app.services.weather_service import WeatherService
 from backend.app.tests.conftest import InMemoryWeatherCache
 
@@ -191,6 +196,61 @@ def test_service_logs_cache_source_on_cache_hit(
     ]
     assert len(outcomes) == 1
     assert outcomes[0]["source"] == "cache"
+
+
+def test_force_refresh_bypasses_valid_cache(
+    make_mock_client,
+    sample_weather_data,
+) -> None:
+    fresh_entry = CacheEntry(
+        city_name="london",
+        latitude=51.5074,
+        longitude=-0.1278,
+        data=sample_weather_data,
+        fetched_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        age_seconds=120,
+    )
+    cache = InMemoryWeatherCache(fresh_entry=fresh_entry)
+    client = make_mock_client(scenario="success")
+    service = WeatherService(client=client, cache=cache)
+
+    result = service.get_weather("London", force_refresh=True)
+
+    assert result.source == "api"
+    assert result.age_seconds == 0
+    assert client.attempts == 2
+
+
+def test_rate_limiter_blocks_excess_requests() -> None:
+    limiter = RateLimiter(max_requests=2, window_seconds=60)
+    limiter.check("127.0.0.1")
+    limiter.check("127.0.0.1")
+
+    with pytest.raises(Exception) as exc_info:
+        limiter.check("127.0.0.1")
+    assert getattr(exc_info.value, "status_code", None) == 429
+
+
+def test_weather_route_returns_429_when_rate_limited(
+    make_mock_client,
+    in_memory_cache,
+) -> None:
+    default_rate_limiter.reset()
+    service = WeatherService(client=make_mock_client(scenario="success"), cache=in_memory_cache)
+    app.dependency_overrides[get_weather_service] = lambda: service
+    client = TestClient(app)
+
+    try:
+        for _ in range(60):
+            resp = client.get("/weather?city=London")
+            assert resp.status_code == 200
+
+        blocked = client.get("/weather?city=London")
+        assert blocked.status_code == 429
+        assert "Retry-After" in blocked.headers
+    finally:
+        default_rate_limiter.reset()
+        app.dependency_overrides.clear()
 
 
 @pytest.mark.slow

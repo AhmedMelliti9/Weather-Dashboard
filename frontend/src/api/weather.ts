@@ -37,17 +37,23 @@ export class WeatherApiError extends Error {
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || 'http://localhost:8000'
 
-export async function fetchCityWeather(city: string): Promise<WeatherResponse> {
+export async function fetchCityWeather(
+  city: string,
+  refresh = false,
+): Promise<WeatherResponse> {
   const trimmed = city.trim()
   if (!trimmed) {
     throw new WeatherApiError('Please enter a city name.', 400)
   }
 
+  const params = new URLSearchParams({ city: trimmed })
+  if (refresh) {
+    params.set('refresh', 'true')
+  }
+
   let response: Response
   try {
-    response = await fetch(
-      `${API_BASE_URL}/weather?city=${encodeURIComponent(trimmed)}`,
-    )
+    response = await fetch(`${API_BASE_URL}/weather?${params.toString()}`)
   } catch {
     throw new WeatherApiError(
       'Unable to reach the weather backend service.',
@@ -97,6 +103,34 @@ const WEATHER_CODE_LABELS: Record<number, string> = {
 
 export function describeWeatherCode(code: number): string {
   return WEATHER_CODE_LABELS[code] ?? `Weather code ${code}`
+}
+
+const WEATHER_CODE_ICONS: Record<number, string> = {
+  0: '☀️',
+  1: '🌤️',
+  2: '⛅',
+  3: '☁️',
+  45: '🌫️',
+  48: '🌫️',
+  51: '🌦️',
+  53: '🌦️',
+  55: '🌦️',
+  61: '🌧️',
+  63: '🌧️',
+  65: '🌧️',
+  71: '❄️',
+  73: '❄️',
+  75: '❄️',
+  80: '🌧️',
+  81: '🌧️',
+  82: '🌧️',
+  95: '⛈️',
+  96: '⛈️',
+  99: '⛈️',
+}
+
+export function getWeatherIcon(code: number): string {
+  return WEATHER_CODE_ICONS[code] ?? '🌡️'
 }
 
 export function formatDataAge(ageSeconds: number): string {

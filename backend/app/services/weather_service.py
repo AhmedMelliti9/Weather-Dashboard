@@ -49,25 +49,26 @@ class WeatherService:
         self._client = client or WeatherClient()
         self._cache = cache or WeatherCache()
 
-    def get_weather(self, city_name: str) -> WeatherResult:
-        """Fetch weather for a city using cache-first and stale-cache-fallback reliability."""
-        cached = self._cache.get(city_name)
-        if cached is not None:
-            logger.info(
-                json.dumps(
-                    {
-                        "event": "weather_lookup_outcome",
-                        "city": city_name.strip().lower(),
-                        "source": "cache",
-                        "age_seconds": cached.age_seconds,
-                    }
+    def get_weather(self, city_name: str, force_refresh: bool = False) -> WeatherResult:
+        """Fetch weather for a city using cache-first (unless force_refresh) and stale fallback."""
+        if not force_refresh:
+            cached = self._cache.get(city_name)
+            if cached is not None:
+                logger.info(
+                    json.dumps(
+                        {
+                            "event": "weather_lookup_outcome",
+                            "city": city_name.strip().lower(),
+                            "source": "cache",
+                            "age_seconds": cached.age_seconds,
+                        }
+                    )
                 )
-            )
-            return WeatherResult(
-                data=WeatherData.model_validate(cached.data),
-                source="cache",
-                age_seconds=cached.age_seconds,
-            )
+                return WeatherResult(
+                    data=WeatherData.model_validate(cached.data),
+                    source="cache",
+                    age_seconds=cached.age_seconds,
+                )
 
         try:
             lat, lon = self._client.geocode_city(city_name)
@@ -117,6 +118,9 @@ def get_weather(
     city_name: str,
     client: WeatherClientProtocol | None = None,
     cache: WeatherCacheProtocol | None = None,
+    force_refresh: bool = False,
 ) -> WeatherResult:
     """Convenience function delegating to WeatherService.get_weather."""
-    return WeatherService(client=client, cache=cache).get_weather(city_name)
+    return WeatherService(client=client, cache=cache).get_weather(
+        city_name, force_refresh=force_refresh
+    )
