@@ -1,6 +1,11 @@
 # Environment variables
 .env
 .env.local
+.env.example
+
+# Local planning / spec docs
+plan.md
+project.md
 
 # Python
 __pycache__/
